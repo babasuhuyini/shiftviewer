@@ -2,7 +2,7 @@ import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { addDays, findMonthYear, parseDateText, parseDayNumber, weekdayOf, detectDateOrder, parseTimeText } from '../src/lib/dates';
 import { buildRoster } from '../src/lib/interpret/build';
-import { collectCodes } from '../src/lib/interpret/codes';
+import { collectCodes, suggestCodes } from '../src/lib/interpret/codes';
 import { buildDraft } from '../src/lib/interpret/draft';
 import { detectGrid, detectList, weekdayCheck } from '../src/lib/interpret/layout';
 import { detectLeave, leaveCells } from '../src/lib/interpret/leave';
@@ -13,15 +13,16 @@ import type { Extraction, RawTable } from '../src/lib/types';
 
 // ───────── helpers: synthetic roster shaped like the real sample (fake names) ─────────
 const WD = 'SMTWTFS';
-function nov2026Grid(rows: [string, string, string[]][]): RawTable {
-  const days = Array.from({ length: 30 }, (_, i) => i + 1);
+/** 1 Nov 2026 is a Sunday (weekday 0); 1 Dec 2026 is a Tuesday (weekday 2, 31 days). */
+function nov2026Grid(rows: [string, string, string[]][], length = 30, firstWd = 0): RawTable {
+  const days = Array.from({ length }, (_, i) => i + 1);
   const t = (s: string) => ({ text: s });
   return {
     id: 't',
     label: 'Table 1',
     notes: [],
     rows: [
-      [t('NAME'), t('RANK'), ...days.map((d) => t(WD[(d - 1) % 7]))],
+      [t('NAME'), t('RANK'), ...days.map((d) => t(WD[(d - 1 + firstWd) % 7]))],
       [t(''), t(''), ...days.map((d) => t(String(d)))],
       ...rows.map(([n, r, cells]) => [t(n), t(r), ...days.map((_, i) => t(cells[i] ?? ''))]),
       [t('SHIFTS'), t('DATES'), ...days.map((d) => t(String(d)))],
@@ -130,7 +131,7 @@ describe('grid roster like the sample', () => {
     expect(codes.codes.map((c) => c.key).sort()).toEqual(['A', 'M', 'N', 'X']);
   });
 
-  it('blank cells are never days off unless confirmed; gaps stay unassigned by default', () => {
+  it('blank cells are never days off unless confirmed; blanks between leave words count as leave', () => {
     const r = interpret(SAMPLE);
     const { roster, checks } = buildRoster({
       extraction: { format: 'docx', fileName: 'roster.docx', tables: [SAMPLE], contextText: ctx, warnings: [] },
@@ -147,13 +148,14 @@ describe('grid roster like the sample', () => {
     });
     const four = roster.entries[r.draft.people[3].key];
     expect(four[0]).toMatchObject({ kind: 'leave', raw: 'A', label: 'Annual leave' });
-    expect(four[6]).toMatchObject({ kind: 'unassigned', raw: '' });
+    expect(four[6]).toMatchObject({ kind: 'leave', raw: '', label: 'Annual leave' });
     expect(roster.entries[r.draft.people[2].key][0]).toMatchObject({ kind: 'unassigned' });
     expect(roster.entries[r.draft.people[1].key][0]).toMatchObject({ kind: 'shift', label: 'Night', overnight: true });
     expect(checks.length).toBeGreaterThan(0);
-    // Gap opt-in only applies when the user ticks it.
-    const withGaps = leaveCells(r.proposals, r.gaps.map((g) => ({ ...g, asLeave: true })));
-    expect(withGaps.get(r.draft.people[3].key)?.get(6)).toMatchObject({ via: 'leave-gap' });
+    expect(r.leaveMap.get(r.draft.people[3].key)?.get(6)).toMatchObject({ via: 'leave-gap' });
+    // Unticking the gap makes the blank day "not assigned" again.
+    const noGaps = leaveCells(r.proposals, r.gaps.map((g) => ({ ...g, asLeave: false })));
+    expect(noGaps.get(r.draft.people[3].key)?.has(6)).toBe(false);
   });
 
   it('rejecting a word means its letters are treated as codes again', () => {
@@ -161,6 +163,70 @@ describe('grid roster like the sample', () => {
     const rejected = r.proposals.map((p) => ({ ...p, accepted: false }));
     const codes = collectCodes(r.draft, leaveCells(rejected, r.gaps));
     expect(codes.codes.map((c) => c.key)).toContain('U');
+  });
+
+  it('reads the December 2026 variation: shortened words, PERM, starred off days', () => {
+    const blank = (s: string) => split(s).map((c) => (c === '_' ? '' : c));
+    const DEC = nov2026Grid(
+      [
+        // 1. Ordinary row with starred shifts over Christmas and a plain A on the last day.
+        ['Test Dec One', 'SM', blank('M M A A X X M M A A X X M M A A X X A M M A X X A* A* M M X X A')],
+        // 2. ANNUAL LEAV (cut short), blank, then shifts; plain A on the last day must stay a shift.
+        ['Test Dec Two', 'SSN', blank('A N N U A L _ _ L E A V _ M M M X X N N N X X X A A X N X A A')],
+        // 3. ANNUAL LEAVE, blanks, ANNU (cut short), blank, then shifts.
+        ['Test Dec Three', 'NO', blank('A N N U A L _ _ L E A V E _ _ A N N U _ M M A M X X A* A* A M X')],
+        // 4. PERM in starred letters mid-month.
+        ['Test Dec Four', 'SM', blank('X X A A M M X X P* E* R* M* M M A A X X M A M X X M M X A* M* M A X')],
+        // 5. LEAVE with no type, a blank, then shifts.
+        ['Test Dec Five', 'MO', blank('L E A V E _ M M M M X X M M M M X X M M M X M M M* X X M* M M M*')],
+      ],
+      31,
+      2,
+    );
+    const r = interpret(DEC, ['MATERNAL INTENSIVE CARE UNIT - DECEMBER 2026 TIME TABLE']);
+    expect(r.det.period).toMatchObject({ year: 2026, month: 12 });
+    expect(r.det.confidence).toBe('high');
+    const of = (i: number) => r.proposals.filter((p) => p.personKey === r.draft.people[i].key).map((p) => [p.letters, p.label, p.partial]);
+    expect(of(0)).toEqual([]);
+    expect(of(1)).toEqual([
+      ['ANNUAL', 'Annual leave', false],
+      ['LEAV', 'Annual leave', true],
+    ]);
+    expect(of(2)).toEqual([
+      ['ANNUAL', 'Annual leave', false],
+      ['LEAVE', 'Annual leave', false],
+      ['ANNU', 'Annual leave', true],
+    ]);
+    expect(of(3)).toEqual([['PERM', 'Permission', false]]);
+    expect(of(4)).toEqual([['LEAVE', 'Leave', false]]);
+
+    // Only real codes remain; starred codes are suggested as days off.
+    expect(r.codes.codes.map((c) => c.key).sort()).toEqual(['A', 'A*', 'M', 'M*', 'N', 'X']);
+    const sug = suggestCodes(r.codes.codes, []);
+    expect(sug.find((c) => c.key === 'M*')).toMatchObject({ kind: 'off', label: 'Off' });
+    expect(sug.find((c) => c.key === 'A*')).toMatchObject({ kind: 'off', label: 'Off' });
+
+    const { roster } = buildRoster({
+      extraction: { format: 'docx', fileName: 'roster.docx', tables: [DEC], contextText: [], warnings: [] },
+      table: DEC,
+      draft: r.draft,
+      leaveMap: r.leaveMap,
+      blankMeaning: 'unassigned',
+      codes: sug.map(({ key, kind, label, overnight }) => ({ key, kind: kind!, label, overnight })),
+    });
+    const e = (i: number) => roster.entries[r.draft.people[i].key];
+    expect(e(0)[24]).toMatchObject({ date: '2026-12-25', kind: 'off', raw: 'A*' });
+    expect(e(0)[30]).toMatchObject({ kind: 'shift', label: 'Afternoon' });
+    expect(e(1)[11]).toMatchObject({ kind: 'leave', label: 'Annual leave' }); // the V of LEAV
+    expect(e(1)[6]).toMatchObject({ kind: 'leave', via: 'leave-gap' }); // blank between words
+    expect(e(1)[12]).toMatchObject({ kind: 'unassigned' }); // blank after the leave ends
+    expect(e(1)[30]).toMatchObject({ kind: 'shift', label: 'Afternoon' });
+    expect(e(2)[17]).toMatchObject({ date: '2026-12-18', kind: 'leave' }); // an N of ANNU, not a night shift
+    expect(e(2)[13]).toMatchObject({ kind: 'leave', via: 'leave-gap' });
+    expect(e(2)[19]).toMatchObject({ kind: 'unassigned' });
+    expect(e(3)[11]).toMatchObject({ kind: 'leave', label: 'Permission', raw: 'M*' });
+    expect(e(4)[4]).toMatchObject({ kind: 'leave', label: 'Leave' });
+    expect(e(4)[5]).toMatchObject({ kind: 'unassigned' });
   });
 
   it('flags the period as unknown when nothing names the month', () => {
