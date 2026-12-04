@@ -24,6 +24,8 @@ export const LEAVE_WORDS: Record<string, string | null> = {
   TRAINING: 'Training',
   COURSE: 'Course',
   WORKSHOP: 'Workshop',
+  PERMISSION: 'Permission',
+  PERM: 'Permission',
   LEAVE: null,
   DUTY: null,
 };
@@ -36,8 +38,11 @@ interface Match {
   partial: boolean;
 }
 
-/** Longest stretch of s from `start` that is made of leave words. */
-function longestWords(s: string, start: number, allowSuffixAtStart: boolean, allowPrefixAtEnd: boolean): Match | null {
+/**
+ * Longest stretch of s from `start` that is made of leave words.
+ * `minPrefixAtEnd`: shortest cut-off word allowed at the end of s ("LEAV", "ANNU"), or null for none.
+ */
+function longestWords(s: string, start: number, allowSuffixAtStart: boolean, minPrefixAtEnd: number | null): Match | null {
   let best: Match | null = null;
   const consider = (m: Match) => {
     if (!best || m.len > best.len || (m.len === best.len && m.fullWords > best.fullWords)) best = m;
@@ -56,11 +61,12 @@ function longestWords(s: string, start: number, allowSuffixAtStart: boolean, all
         }
       }
     }
-    // A word cut off by the end of the roster (e.g. "L" from "LEAVE").
-    if (allowPrefixAtEnd) {
+    // A word cut short at the end of the letters: by the end of the roster ("L" from "LEAVE"),
+    // or by whoever typed the roster ("LEAV", "ANNU" followed by a blank day).
+    if (minPrefixAtEnd !== null) {
       const rest = s.slice(pos);
       for (const w of WORDS) {
-        if (rest.length < w.length && w.startsWith(rest)) consider({ len: s.length - start, words: [...words, w], fullWords: full, partial: true });
+        if (rest.length >= minPrefixAtEnd && rest.length < w.length && w.startsWith(rest)) consider({ len: s.length - start, words: [...words, w], fullWords: full, partial: true });
       }
     }
   };
@@ -68,7 +74,11 @@ function longestWords(s: string, start: number, allowSuffixAtStart: boolean, all
   return best;
 }
 
-const letterOf = (e: DraftEntry) => (/^[A-Za-z]$/.test(e.raw.trim()) ? e.raw.trim().toUpperCase() : null);
+/** A single letter, optionally starred ("P*" in P* E* R* M*). */
+const letterOf = (e: DraftEntry) => {
+  const m = /^([A-Za-z])\*?$/.exec(e.raw.trim());
+  return m ? m[1].toUpperCase() : null;
+};
 
 export function detectLeave(draft: Draft): { proposals: LeaveProposal[]; gaps: LeaveGap[] } {
   if (draft.layout !== 'grid') return { proposals: [], gaps: [] };
@@ -100,11 +110,16 @@ export function detectLeave(draft: Draft): { proposals: LeaveProposal[]; gaps: L
       const s = run.map((e) => letterOf(e)!).join('');
       const atStart = run[0].seq === minSeq;
       const atEnd = run[run.length - 1].seq === maxSeq;
+      // At the roster's edge even one letter counts ("L" of LEAVE); mid-row, a shortened word needs 3+ letters.
+      const minPrefix = atEnd ? 1 : 3;
       let i = 0;
+      let matchedTo = 0; // end of the last word found in this run
       while (i < s.length) {
-        const m = longestWords(s, i, i === 0 && atStart, atEnd);
+        const m = longestWords(s, i, i === 0 && atStart, minPrefix);
         const isFull = m && m.fullWords >= 1 && m.len >= 4;
-        const isBoundaryPartial = m && m.fullWords === 0 && m.partial;
+        // A fragment must stand on its own or follow a leave word, never trail ordinary codes
+        // (the "A" in "… X A A" on the last day is an afternoon shift, not the start of ANNUAL).
+        const isBoundaryPartial = m && m.fullWords === 0 && m.partial && i === matchedTo;
         if (m && (isFull || isBoundaryPartial)) {
           const cells = run.slice(i, i + m.len);
           const p: LeaveProposal = {
@@ -120,6 +135,7 @@ export function detectLeave(draft: Draft): { proposals: LeaveProposal[]; gaps: L
           };
           (isFull ? full : partialOnly).push(p);
           i += m.len;
+          matchedTo = i;
         } else {
           i++;
         }
@@ -142,7 +158,8 @@ export function detectLeave(draft: Draft): { proposals: LeaveProposal[]; gaps: L
       const b = mine[k + 1];
       const between = entries.filter((e) => e.seq > a.toSeq && e.seq < b.fromSeq);
       if (between.length && between.every((e) => !e.raw.trim())) {
-        gaps.push({ personKey: person.key, seqs: between.map((e) => e.seq), label: a.label, between: [a.id, b.id], asLeave: false });
+        // Blanks inside a leave stretch are leave (confirmed by the user, Dec 2026); they can untick it.
+        gaps.push({ personKey: person.key, seqs: between.map((e) => e.seq), label: a.label, between: [a.id, b.id], asLeave: true });
       }
     }
   }

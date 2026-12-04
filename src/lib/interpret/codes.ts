@@ -76,6 +76,8 @@ export function suggestCodes(stats: CodeStat[], remembered: CodeDef[]): CodeDraf
     if (rem) return { ...base, ...rem, key: s.key, origin: 'remembered' as const };
     const sug = SUGGESTIONS[s.key];
     if (sug) return { ...base, ...sug, origin: 'suggested' as const };
+    // A starred shift letter (M*, A*) marks a day off (MICU roster, Dec 2026).
+    if (/^[A-Z]{1,3}\*$/.test(s.key)) return { ...base, kind: 'off' as const, label: 'Off', origin: 'suggested' as const };
     if (/\b(leave|vacation|holiday|maternity|annual|sick)\b/i.test(s.key)) {
       return { ...base, kind: 'leave' as const, label: titleCase(s.key), origin: 'suggested' as const };
     }

@@ -49,8 +49,8 @@ export function StepLeave({
       </p>
       <Callout tone="info">
         <p>
-          Anything you untick will be read as ordinary shift codes instead. Blank days between the words follow your
-          blank-cell rule (next step) unless you tick them below.
+          Anything you untick will be read as ordinary shift codes instead. Blank days between the words count as
+          leave too, unless you untick them below.
         </p>
       </Callout>
 
@@ -107,7 +107,7 @@ export function StepLeave({
                       <span>
                         <strong>{dayRange(person, p.fromSeq, p.toSeq)}</strong> {p.fromSeq === p.toSeq ? 'shows' : 'spell'} “{p.letters.split('').join(' ')}” →{' '}
                         <strong>{p.label}</strong>
-                        {p.partial && <span className="tag tag-warn">word cut off at the edge of the roster</span>}
+                        {p.partial && <span className="tag tag-warn">shortened word, check these days</span>}
                       </span>
                     </label>
                   </li>
