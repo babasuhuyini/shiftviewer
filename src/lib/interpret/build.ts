@@ -1,6 +1,6 @@
 import { findMonthYear, parseTimeText } from '../dates';
 import type { Assignment, BlankMeaning, CodeDef, Draft, Extraction, Issue, Person, RawTable, Roster } from '../types';
-import { isOvernight, normCode, sortCodes } from './codes';
+import { codeKey, isOvernight, sortCodes } from './codes';
 
 export interface BuildInput {
   extraction: Extraction;
@@ -44,10 +44,12 @@ export function buildRoster(input: BuildInput): { roster: Roster; stats: BuildSt
       const lv = e.seq >= 0 ? leave?.get(e.seq) : undefined;
       if (lv) return { date: e.date, raw, kind: 'leave', label: lv.label, via: lv.via };
       if (!raw) return { date: e.date, raw: '', ...BLANK[blankMeaning], via: 'blank' };
-      const def = byKey.get(normCode(raw));
+      const italic = !!e.italic && !e.merged;
+      const def = byKey.get(codeKey(raw, italic));
       const via = e.merged ? 'merged-cell' : 'cell';
+      const it = italic || undefined;
       if (!def || def.kind === 'unknown') {
-        return { date: e.date, raw, kind: 'unknown', code: def?.key, label: def?.label && def.label !== raw ? def.label : raw, via };
+        return { date: e.date, raw, kind: 'unknown', code: def?.key, label: def?.label && def.label !== raw ? def.label : raw, italic: it, via };
       }
       // Times written in the file (list layout) win over the code's usual times.
       const start = parseTimeText(e.startText ?? '') ?? def.start;
@@ -61,6 +63,7 @@ export function buildRoster(input: BuildInput): { roster: Roster; stats: BuildSt
         start: def.kind === 'shift' ? start : undefined,
         end: def.kind === 'shift' ? end : undefined,
         overnight: def.kind === 'shift' ? isOvernight({ start, end, overnight: def.overnight }) : undefined,
+        italic: it,
         via,
       };
     });

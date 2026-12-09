@@ -19,6 +19,7 @@ export interface PdfItem {
   w: number;
   h: number;
   bold?: boolean;
+  italic?: boolean;
 }
 
 interface Token {
@@ -29,6 +30,7 @@ interface Token {
   y: number;
   h: number;
   bold?: boolean;
+  italic?: boolean;
 }
 
 interface Line {
@@ -44,6 +46,20 @@ const median = (xs: number[]) => {
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 };
 
+/**
+ * Text drawn slanted (a "fake" italic: Word does this when a font has no italic face).
+ * The text's x and y axes lean towards each other instead of meeting at a right angle;
+ * this works for rotated pages too.
+ */
+export function isSlanted(transform: number[]): boolean {
+  const [a, b, c, d] = transform;
+  const lx = Math.hypot(a, b);
+  const ly = Math.hypot(c, d);
+  if (!lx || !ly) return false;
+  const lean = (a * c + b * d) / (lx * ly);
+  return lean > 0.1 && lean < 0.6;
+}
+
 export function tokenize(items: PdfItem[]): Token[] {
   const out: Token[] = [];
   for (const it of items) {
@@ -55,7 +71,7 @@ export function tokenize(items: PdfItem[]): Token[] {
     while ((m = re.exec(it.str))) {
       const x0 = it.x + m.index * cw;
       const x1 = x0 + m[0].length * cw;
-      out.push({ text: m[0], x0, x1, cx: (x0 + x1) / 2, y: it.y, h: it.h || 8, bold: it.bold });
+      out.push({ text: m[0], x0, x1, cx: (x0 + x1) / 2, y: it.y, h: it.h || 8, bold: it.bold, italic: it.italic });
     }
   }
   return out;
@@ -262,6 +278,7 @@ export function pageToTable(items: PdfItem[], pageIndex: number): PageTableResul
     const joinTokens = (ts: Token[]): RawCell => ({
       text: clean(ts.map((t) => t.text).join(' ')),
       bold: ts.length > 0 && ts.every((t) => t.bold) ? true : undefined,
+      italic: ts.length > 0 && ts.every((t) => t.italic) ? true : undefined,
     });
     const cells: RawCell[] = [joinTokens(b.label)];
     if (labelCols === 2) cells.push(joinTokens(b.detail));

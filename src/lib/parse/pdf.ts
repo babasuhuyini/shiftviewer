@@ -4,7 +4,7 @@
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { ImportError, type Extraction, type RawTable } from '../types';
-import { pageToTable, type PdfItem } from './pdfGrid';
+import { isSlanted, pageToTable, type PdfItem } from './pdfGrid';
 
 // The worker is bundled with the app — nothing is fetched from a CDN.
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -72,12 +72,14 @@ export async function readPdf(buf: ArrayBuffer, fileName: string): Promise<Extra
       continue;
     }
 
-    // Bold detection (supporting hint only): look up each font's real name.
+    // Bold / italic detection: look up each font's real name.
     const boldFonts = new Set<string>();
+    const italicFonts = new Set<string>();
     for (const fontName of new Set(raw.map((i) => i.fontName))) {
       try {
-        const font = page.commonObjs.get(fontName) as { name?: string; bold?: boolean; black?: boolean } | undefined;
+        const font = page.commonObjs.get(fontName) as { name?: string; bold?: boolean; black?: boolean; italic?: boolean } | undefined;
         if (font && (font.bold || font.black || /bold|black|heavy|demi/i.test(font.name ?? ''))) boldFonts.add(fontName);
+        if (font && (font.italic || /italic|oblique/i.test(font.name ?? ''))) italicFonts.add(fontName);
       } catch {
         /* font not resolved — ignore */
       }
@@ -90,6 +92,7 @@ export async function readPdf(buf: ArrayBuffer, fileName: string): Promise<Extra
       w: i.width,
       h: i.height || Math.abs(i.transform[3]) || 8,
       bold: boldFonts.has(i.fontName) || undefined,
+      italic: italicFonts.has(i.fontName) || isSlanted(i.transform) || undefined,
     }));
     const { table, context } = pageToTable(items, p - 1);
     contextText.push(...context.slice(0, 8));

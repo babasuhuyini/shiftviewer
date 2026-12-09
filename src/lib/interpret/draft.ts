@@ -58,7 +58,7 @@ function buildGrid(t: RawTable, m: GridMapping, period: Pick<Period, 'year' | 'm
     const entries: DraftEntry[] = valid.map(({ col, date, seq }) => {
       const cell = t.rows[r][col] ?? { text: '' };
       if (!cell.text && cell.mergedFrom) return { date, raw: cell.mergedFrom, merged: true, seq };
-      return { date, raw: cell.text, bold: cell.bold, seq };
+      return { date, raw: cell.text, bold: cell.bold, italic: cell.italic, seq };
     });
     if (!name && entries.every((e) => !e.raw)) continue; // empty spacer row
 

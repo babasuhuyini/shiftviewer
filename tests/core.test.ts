@@ -17,6 +17,8 @@ const WD = 'SMTWTFS';
 function nov2026Grid(rows: [string, string, string[]][], length = 30, firstWd = 0): RawTable {
   const days = Array.from({ length }, (_, i) => i + 1);
   const t = (s: string) => ({ text: s });
+  // "/M" stands for an M written in italics.
+  const shiftCell = (s: string) => (s.length > 1 && s.startsWith('/') ? { text: s.slice(1), italic: true } : t(s));
   return {
     id: 't',
     label: 'Table 1',
@@ -24,7 +26,7 @@ function nov2026Grid(rows: [string, string, string[]][], length = 30, firstWd = 
     rows: [
       [t('NAME'), t('RANK'), ...days.map((d) => t(WD[(d - 1 + firstWd) % 7]))],
       [t(''), t(''), ...days.map((d) => t(String(d)))],
-      ...rows.map(([n, r, cells]) => [t(n), t(r), ...days.map((_, i) => t(cells[i] ?? ''))]),
+      ...rows.map(([n, r, cells]) => [t(n), t(r), ...days.map((_, i) => shiftCell(cells[i] ?? ''))]),
       [t('SHIFTS'), t('DATES'), ...days.map((d) => t(String(d)))],
       [t('MORNING'), t('N/A'), ...days.map(() => t('5'))],
       [t('NIGHT'), t('N/A'), ...days.map(() => t('4'))],
@@ -229,6 +231,50 @@ describe('grid roster like the sample', () => {
     expect(e(4)[5]).toMatchObject({ kind: 'unassigned' });
   });
 
+  it('reads italic shift letters as their own codes, suggested as days off', () => {
+    const DEC = nov2026Grid(
+      [
+        ['Test Italic One', 'SM', split('M M /M A /A X X M M A A X X M M A A X X A M M A X X /A* /M* M M X X')],
+        ['Test Italic Two', 'MO', split('A A M M X X /M M A A X X N N N X X X A A M M X X A A M M X X A')],
+      ],
+      31,
+      2,
+    );
+    const r = interpret(DEC, ['MATERNAL INTENSIVE CARE UNIT - DECEMBER 2026 TIME TABLE']);
+    expect(r.proposals).toEqual([]);
+    const stat = (key: string) => r.codes.codes.find((c) => c.key === key);
+    expect(stat('M (italic)')).toMatchObject({ count: 2, italic: true, variants: ['M'] });
+    expect(stat('A (italic)')).toMatchObject({ count: 1, italic: true });
+    expect(stat('A* (italic)')).toMatchObject({ count: 1 });
+    expect(stat('M')).toMatchObject({ italic: false });
+
+    const sug = suggestCodes(r.codes.codes, []);
+    for (const key of ['M (italic)', 'A (italic)', 'A* (italic)', 'M* (italic)']) {
+      expect(sug.find((c) => c.key === key), key).toMatchObject({ kind: 'off', label: 'Off', origin: 'suggested' });
+    }
+    expect(sug.find((c) => c.key === 'M')).toMatchObject({ kind: 'shift', label: 'Morning' });
+    // A meaning saved from an earlier roster wins over the suggestion.
+    const remembered = suggestCodes(r.codes.codes, [{ key: 'M (italic)', kind: 'shift', label: 'Morning (changed)' }]);
+    expect(remembered.find((c) => c.key === 'M (italic)')).toMatchObject({ kind: 'shift', origin: 'remembered' });
+
+    const { roster } = buildRoster({
+      extraction: { format: 'docx', fileName: 'roster.docx', tables: [DEC], contextText: [], warnings: [] },
+      table: DEC,
+      draft: r.draft,
+      leaveMap: r.leaveMap,
+      blankMeaning: 'unassigned',
+      codes: sug.map(({ key, kind, label, overnight }) => ({ key, kind: kind!, label, overnight })),
+    });
+    const e = (i: number) => roster.entries[r.draft.people[i].key];
+    expect(e(0)[1]).toMatchObject({ date: '2026-12-02', kind: 'shift', label: 'Morning', raw: 'M' });
+    expect(e(0)[2]).toMatchObject({ date: '2026-12-03', kind: 'off', label: 'Off', raw: 'M', code: 'M (italic)', italic: true });
+    expect(e(0)[4]).toMatchObject({ kind: 'off', raw: 'A', italic: true });
+    expect(e(0)[25]).toMatchObject({ date: '2026-12-26', kind: 'off', raw: 'A*', italic: true });
+    expect(e(1)[6]).toMatchObject({ date: '2026-12-07', kind: 'off', raw: 'M' });
+    expect(e(1)[7]).toMatchObject({ kind: 'shift', raw: 'M' });
+    expect(e(1)[7].italic).toBeUndefined();
+  });
+
   it('flags the period as unknown when nothing names the month', () => {
     const det = detectGrid(SAMPLE, [], 'roster.docx')!;
     expect(det.period.source).toBe('none');
@@ -311,8 +357,8 @@ async function makeDocx(tableXml: string, header = 'TEST WARD – MARCH 2027 DUT
   zip.file('word/header1.xml', `<?xml version="1.0"?><w:hdr ${W}><w:p><w:r><w:t>${header}</w:t></w:r></w:p></w:hdr>`);
   return zip.generateAsync({ type: 'arraybuffer' });
 }
-const cell = (text: string, extra = '', bold = false) =>
-  `<w:tc>${extra ? `<w:tcPr>${extra}</w:tcPr>` : ''}<w:p><w:r>${bold ? '<w:rPr><w:b/></w:rPr>' : ''}<w:t xml:space="preserve">${text}</w:t></w:r></w:p></w:tc>`;
+const cell = (text: string, extra = '', bold = false, rPr = '') =>
+  `<w:tc>${extra ? `<w:tcPr>${extra}</w:tcPr>` : ''}<w:p><w:r>${bold || rPr ? `<w:rPr>${bold ? '<w:b/>' : ''}${rPr}</w:rPr>` : ''}<w:t xml:space="preserve">${text}</w:t></w:r></w:p></w:tc>`;
 const row = (cells: string[]) => `<w:tr>${cells.join('')}</w:tr>`;
 
 describe('Word reader', () => {
@@ -345,6 +391,19 @@ describe('Word reader', () => {
     expect(det.period).toMatchObject({ year: 2027, month: 3, source: 'document' });
     const draft = buildDraft(ex.tables[0], det.mapping, det.period);
     expect(draft.dates[30]).toBe('2027-03-31');
+  });
+
+  it('reads which cells are in italics', async () => {
+    const xml = `<w:tbl>${[
+      row([cell('NAME'), cell('1'), cell('2'), cell('3'), cell('4')]),
+      row([cell('Test Four'), cell('M', '', false, '<w:i/>'), cell('A*', '', false, '<w:i w:val="1"/>'), cell('M', '', false, '<w:i w:val="0"/>'), cell('A')]),
+      // Only part of the cell in italics: not an italic cell.
+      row([cell('Test Five'), `<w:tc><w:p><w:r><w:rPr><w:i/></w:rPr><w:t>M</w:t></w:r><w:r><w:t>*</w:t></w:r></w:p></w:tc>`, cell('X'), cell('X'), cell('X')]),
+    ].join('')}</w:tbl>`;
+    const t = (await readDocx(await makeDocx(xml), 'r.docx')).tables[0];
+    expect(t.rows[1].map((c) => !!c.italic)).toEqual([false, true, true, false, false]);
+    expect(t.rows[2][1]).toMatchObject({ text: 'M*' });
+    expect(t.rows[2][1].italic).toBeUndefined();
   });
 
   it('explains when a document has no table', async () => {
@@ -383,6 +442,19 @@ describe('PDF grid rebuilding', () => {
     expect(draft.people[0].entries[0].raw).toBe('');
     expect(draft.people[0].entries[1]).toMatchObject({ date: '2026-11-02', raw: 'A' });
     expect(draft.people[0].entries[29].raw).toBe('N');
+  });
+
+  it('keeps italics from the PDF font', () => {
+    const cells = split('M M A A X X M M A A X X M M A A X X M M A A X X M M A A X X');
+    const list = items([{ name: 'Test Pdf Italic', rank: 'SM', cells }]);
+    // Day 3 (an A) is set in an italic font.
+    const third = list.findIndex((i) => i.y === 84 && i.x === colX(3));
+    list[third] = { ...list[third], italic: true };
+    const { table, context } = pageToTable(list, 0);
+    const det = detectGrid(table!, context, 'x.pdf')!;
+    const draft = buildDraft(table!, det.mapping, det.period);
+    expect(draft.people[0].entries[2]).toMatchObject({ raw: 'A', italic: true });
+    expect(draft.people[0].entries[1].italic).toBeUndefined();
   });
 
   it('falls back to estimated columns (and says so) when there is no day row', () => {

@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { toISO, isValidYMD } from '../dates';
 import { ImportError, type Extraction, type RawCell, type RawTable } from '../types';
+import { readSheetItalics, type SheetItalics } from './sheetItalics';
 import { clean, finalizeTable } from './util';
 
 const MAX_ROWS = 1000;
@@ -36,6 +37,14 @@ export async function readWorkbook(buf: ArrayBuffer, fileName: string, format: '
   const tables: RawTable[] = [];
   const contextText: string[] = [];
   const warnings: string[] = [];
+
+  // Italics (on some rosters an italic shift letter is a day off). Read separately: the library doesn't report fonts.
+  let italics: SheetItalics = new Map();
+  try {
+    italics = await readSheetItalics(buf, wb.SheetNames, XLSX.utils.encode_cell, XLSX.CFB);
+  } catch {
+    warnings.push('Italic text in this spreadsheet couldn’t be read, so italic cells are treated like any other. Check any italic shifts against the original.');
+  }
   if (wb.Props?.Title) contextText.push(clean(String(wb.Props.Title)));
 
   wb.SheetNames.forEach((sheetName, si) => {
@@ -45,6 +54,7 @@ export async function readWorkbook(buf: ArrayBuffer, fileName: string, format: '
     contextText.push(sheetName);
 
     const range = XLSX.utils.decode_range(ws['!ref']);
+    const italicCells = italics.get(sheetName);
     const notes: string[] = [];
     let lastRow = range.e.r;
     let lastCol = range.e.c;
@@ -61,7 +71,8 @@ export async function readWorkbook(buf: ArrayBuffer, fileName: string, format: '
     for (let r = range.s.r; r <= lastRow; r++) {
       const row: RawCell[] = [];
       for (let c = range.s.c; c <= lastCol; c++) {
-        const cell = ws[XLSX.utils.encode_cell({ r, c })] as XLSX.CellObject | undefined;
+        const address = XLSX.utils.encode_cell({ r, c });
+        const cell = ws[address] as XLSX.CellObject | undefined;
         if (!cell || cell.v === undefined || cell.v === null) {
           row.push({ text: '' });
           continue;
@@ -69,7 +80,8 @@ export async function readWorkbook(buf: ArrayBuffer, fileName: string, format: '
         // `w` is the text exactly as Excel displays it.
         const text = clean(cell.w ?? String(cell.v));
         const dateISO = cellDate(cell);
-        row.push(dateISO ? { text, dateISO } : { text });
+        const italic = italicCells?.has(address) && text ? true : undefined;
+        row.push({ text, ...(dateISO ? { dateISO } : {}), ...(italic ? { italic } : {}) });
       }
       rows.push(row);
     }

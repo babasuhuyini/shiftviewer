@@ -1316,6 +1316,10 @@ fieldset.field-card {
 .preview td.pv-bold {
   font-weight: 800;
 }
+/* Italic roster cells (an italic shift letter can mean a day off). */
+.is-italic {
+  font-style: italic;
+}
 
 /* Leave review */
 .leave-list {

@@ -1,4 +1,5 @@
 import { addDays, formatMedium, formatTime } from '../lib/dates';
+import { ITALIC_SUFFIX, isItalicKey } from '../lib/interpret/codes';
 import { toneOf } from '../lib/roster';
 import type { Assignment, CodeDef } from '../lib/types';
 import { ToneIcon } from './Icons';
@@ -12,7 +13,12 @@ export function ShiftChip({ a, size = 'md', showCode = true }: { a: ShiftLike; s
   return (
     <span className={`chip chip-${size} tone-${tone}`}>
       <ToneIcon tone={tone} size={size === 'lg' ? 22 : size === 'sm' ? 14 : 16} />
-      {showCode && code && code !== a.label.toUpperCase() && <span className="chip-code">{code}</span>}
+      {showCode && code && code !== a.label.toUpperCase() && (
+        // An italic code ("M (italic)") is shown as the letter itself, in italics.
+        <span className={`chip-code${isItalicKey(code) ? ' is-italic' : ''}`} title={isItalicKey(code) ? `${code.slice(0, -ITALIC_SUFFIX.length)} in italics` : undefined}>
+          {isItalicKey(code) ? code.slice(0, -ITALIC_SUFFIX.length) : code}
+        </span>
+      )}
       <span className="chip-label">{a.label}</span>
     </span>
   );

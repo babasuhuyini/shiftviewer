@@ -36,23 +36,69 @@ function isOn(el: Element | null): boolean {
   return v === null || !['0', 'false', 'off', 'none'].includes(v.toLowerCase());
 }
 
+/** On/off property: null when not set here. */
+function flag(rPr: Element | null, local: string): boolean | null {
+  const f = rPr ? child(rPr, local) : null;
+  return f ? isOn(f) : null;
+}
+
+/** Italic settings from word/styles.xml, so text italic through a style counts too. */
+export interface StyleBook {
+  /** Style id → italic set by that style or the styles it is based on (null = not set). */
+  italic: (styleId: string | null) => boolean | null;
+  /** Default paragraph style id. */
+  defaultParagraph: string | null;
+  /** Document default (docDefaults). */
+  defaultItalic: boolean;
+}
+
+const NO_STYLES: StyleBook = { italic: () => null, defaultParagraph: null, defaultItalic: false };
+
+export function readStyles(doc: Document | null): StyleBook {
+  if (!doc) return NO_STYLES;
+  const own = new Map<string, { italic: boolean | null; basedOn: string | null }>();
+  let defaultParagraph: string | null = null;
+  for (const s of Array.from(doc.getElementsByTagNameNS(W, 'style'))) {
+    const id = attr(s, 'styleId');
+    if (!id) continue;
+    if (attr(s, 'type') === 'paragraph' && ['1', 'true', 'on'].includes((attr(s, 'default') ?? '').toLowerCase())) defaultParagraph = id;
+    const basedOn = child(s, 'basedOn');
+    own.set(id, { italic: flag(child(s, 'rPr'), 'i'), basedOn: basedOn ? attr(basedOn, 'val') : null });
+  }
+  const rPrDefault = doc.getElementsByTagNameNS(W, 'rPrDefault')[0];
+  const defaultItalic = flag(rPrDefault ? child(rPrDefault, 'rPr') : null, 'i') ?? false;
+  const italic = (styleId: string | null) => {
+    const seen = new Set<string>();
+    for (let id = styleId; id && !seen.has(id); id = own.get(id)?.basedOn ?? null) {
+      seen.add(id);
+      const v = own.get(id)?.italic;
+      if (v !== null && v !== undefined) return v;
+    }
+    return null;
+  };
+  return { italic, defaultParagraph, defaultItalic };
+}
+
 interface TextInfo {
   text: string;
   bold: boolean;
+  italic: boolean;
 }
 
-/** Text of an element, skipping nested tables and deleted text. Tracks whether all text is bold. */
-function textOf(el: Element): TextInfo {
+/** Text of an element, skipping nested tables and deleted text. Tracks whether all text is bold / italic. */
+function textOf(el: Element, styles: StyleBook = NO_STYLES): TextInfo {
   const parts: string[] = [];
   let anyText = false;
   let allBold = true;
-  const walk = (node: Element) => {
+  let allItalic = true;
+  /** paraItalic: italic set by the paragraph's style (null = not set). */
+  const walk = (node: Element, paraItalic: boolean | null = null) => {
     for (const c of Array.from(node.children)) {
       if (c.namespaceURI !== W) {
         // Walk into unknown wrappers (e.g. mc:AlternateContent → take the first branch only).
         if (c.localName === 'AlternateContent') {
           const first = c.firstElementChild;
-          if (first) walk(first);
+          if (first) walk(first, paraItalic);
         }
         continue;
       }
@@ -64,11 +110,18 @@ function textOf(el: Element): TextInfo {
           continue;
         case 'p':
           if (parts.length && !/\s$/.test(parts[parts.length - 1])) parts.push(' ');
-          walk(c);
+          {
+            const pPr = child(c, 'pPr');
+            const pStyle = pPr ? child(pPr, 'pStyle') : null;
+            walk(c, styles.italic(pStyle ? attr(pStyle, 'val') : styles.defaultParagraph));
+          }
           break;
         case 'r': {
           const rPr = child(c, 'rPr');
           const bold = isOn(rPr ? child(rPr, 'b') : null) || isOn(rPr ? child(rPr, 'bCs') : null);
+          // Direct formatting, then the character style, the paragraph style, the document default.
+          const rStyle = rPr ? child(rPr, 'rStyle') : null;
+          const italic = flag(rPr, 'i') ?? styles.italic(rStyle ? attr(rStyle, 'val') : null) ?? paraItalic ?? styles.defaultItalic;
           for (const rc of Array.from(c.children)) {
             if (rc.namespaceURI !== W) continue;
             if (rc.localName === 't') {
@@ -76,6 +129,7 @@ function textOf(el: Element): TextInfo {
               if (t.trim()) {
                 anyText = true;
                 if (!bold) allBold = false;
+                if (!italic) allItalic = false;
               }
               parts.push(t);
             } else if (rc.localName === 'tab' || rc.localName === 'br' || rc.localName === 'cr') {
@@ -85,15 +139,15 @@ function textOf(el: Element): TextInfo {
           break;
         }
         default:
-          walk(c);
+          walk(c, paraItalic);
       }
     }
   };
   walk(el);
-  return { text: clean(parts.join('')), bold: anyText && allBold };
+  return { text: clean(parts.join('')), bold: anyText && allBold, italic: anyText && allItalic };
 }
 
-function readTable(tbl: Element, index: number): RawTable {
+function readTable(tbl: Element, index: number, styles: StyleBook): RawTable {
   const rows: RawCell[][] = [];
   // Column index → text of the vertically merged cell above, for w:vMerge continuations.
   const vmergeText = new Map<number, string>();
@@ -110,7 +164,7 @@ function readTable(tbl: Element, index: number): RawTable {
       const span = Math.max(1, Number(attr(tcPr ? child(tcPr, 'gridSpan') : null, 'val') ?? 1));
       const vMergeEl = tcPr ? child(tcPr, 'vMerge') : null;
       const vMerge = vMergeEl ? (attr(vMergeEl, 'val') ?? 'continue') : null;
-      const info = textOf(tc);
+      const info = textOf(tc, styles);
       const col = row.length;
 
       if (vMerge === 'continue') {
@@ -122,7 +176,7 @@ function readTable(tbl: Element, index: number): RawTable {
       if (vMerge === 'restart') vmergeText.set(col, info.text);
       else vmergeText.delete(col);
 
-      row.push({ text: info.text, bold: info.bold || undefined });
+      row.push({ text: info.text, bold: info.bold || undefined, italic: info.italic || undefined });
       for (let i = 1; i < span; i++) row.push({ text: '', mergedFrom: info.text || undefined });
       if (span > 1 && info.text) mergedCells++;
     }
@@ -159,13 +213,16 @@ export async function readDocx(buf: ArrayBuffer, fileName: string): Promise<Extr
   const body = doc.getElementsByTagNameNS(W, 'body')[0];
   if (!body) throw new ImportError('This Word file couldn’t be read', 'The document body is missing.', []);
 
+  const stylesFile = zip.file('word/styles.xml');
+  const styles = readStyles(stylesFile ? parser.parseFromString(await stylesFile.async('string'), 'application/xml') : null);
+
   // Top-level tables only (a table inside a table cell is read as part of that cell's text).
   const tables: RawTable[] = [];
   const looseLines: string[] = [];
   const walkBody = (el: Element) => {
     for (const c of Array.from(el.children)) {
       if (c.namespaceURI !== W) continue;
-      if (c.localName === 'tbl') tables.push(readTable(c, tables.length));
+      if (c.localName === 'tbl') tables.push(readTable(c, tables.length, styles));
       else if (c.localName === 'p') {
         const t = textOf(c).text;
         if (t) looseLines.push(t);
