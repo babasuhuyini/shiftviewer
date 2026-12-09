@@ -90,7 +90,7 @@ export function StepLeave({
                     aria-label={`Day ${Number(e.date.slice(8, 10))}: ${e.raw || 'blank'}${leaveSeq.has(e.seq) ? ', leave' : ''}`}
                   >
                     <span className="cell-day">{Number(e.date.slice(8, 10))}</span>
-                    <span className="cell-val">{e.raw || '·'}</span>
+                    <span className={`cell-val${e.italic ? ' is-italic' : ''}`}>{e.raw || '·'}</span>
                   </li>
                 ))}
               </ol>

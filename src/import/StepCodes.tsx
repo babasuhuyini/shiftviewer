@@ -56,13 +56,14 @@ export function StepCodes({
           return (
             <article key={c.key} className={`code-card${c.kind === null ? ' needs-input' : ''}`}>
               <header className="code-head">
-                <span className="code-raw" aria-label={`Code ${c.key}`}>
+                <span className={`code-raw${c.italic ? ' is-italic' : ''}`} aria-label={`Code ${c.key}`}>
                   {c.variants[0] ?? c.key}
                 </span>
                 <div className="code-meta">
                   <span>
                     Appears <strong>{c.count}</strong> {c.count === 1 ? 'time' : 'times'}
                   </span>
+                  {c.italic && <span className="muted">Written in italics on the roster</span>}
                   {c.variants.length > 1 && <span className="muted">Also written: {c.variants.slice(1).join(', ')}</span>}
                   {c.merged > 0 && <span className="tag tag-warn">{c.merged} from merged cells</span>}
                 </div>

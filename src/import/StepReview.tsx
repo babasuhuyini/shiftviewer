@@ -121,13 +121,14 @@ export function StepReview({
                   <tr key={`${a.date}-${i}`} className={a.kind === 'unknown' ? 'row-warn' : ''}>
                     <td>{formatMedium(a.date)}</td>
                     <td>
-                      <code className="raw">{a.raw || '(blank)'}</code>
+                      <code className={`raw${a.italic ? ' is-italic' : ''}`}>{a.raw || '(blank)'}</code>
                     </td>
                     <td>
                       <ShiftChip a={a} size="sm" />
                       {a.via === 'leave-word' && <span className="via">spelled across days</span>}
                       {a.via === 'leave-gap' && <span className="via">blank between leave words</span>}
                       {a.via === 'merged-cell' && <span className="via">from a merged cell</span>}
+                      {a.italic && <span className="via">in italics on the roster</span>}
                     </td>
                   </tr>
                 ))}

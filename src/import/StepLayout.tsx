@@ -536,6 +536,7 @@ function Preview({ table, mapping, period }: { table: RawTable; mapping: Mapping
                       c === mapping.nameCol ? 'pv-name' : '',
                       cell.mergedFrom ? 'pv-merged' : '',
                       cell.bold ? 'pv-bold' : '',
+                      cell.italic ? 'is-italic' : '',
                     ].join(' ')}
                     title={cell.mergedFrom ? `Merged cell: “${cell.mergedFrom}”` : undefined}
                   >

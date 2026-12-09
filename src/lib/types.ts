@@ -8,6 +8,8 @@ export interface RawCell {
   text: string;
   /** All text in the cell is bold (used only as a supporting hint). */
   bold?: boolean;
+  /** All text in the cell is italic. On some rosters an italic shift letter marks a day off. */
+  italic?: boolean;
   /** Set when the source cell is a real date value (e.g. an Excel date). */
   dateISO?: ISODate;
   /** When this cell is covered by a merged cell, the merged cell's text. `text` is then ''. */
@@ -112,6 +114,8 @@ export interface DraftEntry {
   date: ISODate;
   raw: string;
   bold?: boolean;
+  /** The cell's text is in italics (read as its own code, see codeKey). */
+  italic?: boolean;
   /** Text came from a merged cell that spans this date. */
   merged?: boolean;
   /** List layout: times as given in the file. */
@@ -207,6 +211,8 @@ export interface Assignment {
   start?: string;
   end?: string;
   overnight?: boolean;
+  /** The roster wrote this cell in italics. */
+  italic?: boolean;
   via: 'cell' | 'leave-word' | 'leave-gap' | 'merged-cell' | 'blank';
 }
 

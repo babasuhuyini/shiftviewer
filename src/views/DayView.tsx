@@ -161,7 +161,7 @@ function PeopleList({ group, me, dupes, showRaw }: { group: DayGroup; me: Person
           </span>
           <span className="people-meta">
             {personLabel(person, dupes)}
-            {showRaw && <code className="raw">{a.raw || '(blank)'}</code>}
+            {showRaw && <code className={`raw${a.italic ? ' is-italic' : ''}`}>{a.raw || '(blank)'}</code>}
           </span>
         </li>
       ))}
